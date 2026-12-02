@@ -35,10 +35,52 @@ const stakingRewardsAbi = require("./abis/StakingRewards.abi.json");
 const relayerAggregatorAddress = config.deployments[`netId1`].relayerAggregator;
 const relayerRegistryAddress = config.deployments[`netId1`].relayerRegistry;
 const relayerRegistryDeployedBlockNumber = config.deployments["netId1"].relayerRegistryDeployedBlockNumber;
+
+// Ensure the subdomains array length is exactly 20 (as required by the string[20] contract parameter) to avoid out-of-bounds addressing
 const relayerSubdomains = Object.values(config.deployments).map(({ ensSubdomainKey }) => ensSubdomainKey);
+while (relayerSubdomains.length < 20) relayerSubdomains.push('');
+
 const tornTokenAddress = "0x77777FeDdddFfC19Ff86DB637967013e6C6A116C";
 const governanceAddress = "0x5efda50f22d34F262c29268506C5Fa42cB56A1Ce";
 const stakingRewardsAddress = "0x5B3f656C80E8ddb9ec01Dd9018815576E9238c29";
+
+// ---------- Multicall3 ----------
+const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
+const MULTICALL3_ABI = [
+  {
+    inputs: [
+      {
+        components: [
+          { internalType: 'address', name: 'target', type: 'address' },
+          { internalType: 'bool', name: 'allowFailure', type: 'bool' },
+          { internalType: 'bytes', name: 'callData', type: 'bytes' }
+        ],
+        internalType: 'struct Multicall3.Call3[]',
+        name: 'calls',
+        type: 'tuple[]'
+      }
+    ],
+    name: 'aggregate3',
+    outputs: [
+      {
+        components: [
+          { internalType: 'bool', name: 'success', type: 'bool' },
+          { internalType: 'bytes', name: 'returnData', type: 'bytes' }
+        ],
+        internalType: 'struct Multicall3.Result[]',
+        name: 'returnData',
+        type: 'tuple[]'
+      }
+    ],
+    stateMutability: 'payable',
+    type: 'function'
+  }
+];
+
+// Pre-fetch the exact ABI outputs for `relayersData` to preserve nested struct field names during decoding
+const RELAYERS_DATA_ABI = relayerAggregatorAbi.find(
+  (item) => item.type === 'function' && item.name === 'relayersData'
+);
 
 /** @typedef {import ("web3-eth-contract").Contract} Web3Contract */
 /** @typedef {import ("web3-eth").Eth} Web3Eth */
@@ -83,31 +125,31 @@ const stakingRewardsAddress = "0x5B3f656C80E8ddb9ec01Dd9018815576E9238c29";
 
 /** @type {ProgramGlobals} */
 const globals =
-{
-  privateKey: undefined,
-  web3Instance: undefined,
-  relayerWeb3Instance: undefined,
-  useOnlyRpc: false,
-  shouldPromptConfirmation: true,
-  shouldSubmitTx: true,
-  torPort: undefined,
-  requestOptions: { timeout: 10000 },
-  multiCallAddress: undefined,
-  tornadoProxyAddress: undefined,
-  tornadoInstanceAddress: undefined,
-  instanceTokenAddress: undefined,
-  instanceDeployedBlockNumber: undefined,
-  signerAddress: undefined,
-  feeOracle: undefined,
-  tornadoInstanceContract: undefined,
-  tornadoProxyContract: undefined,
-  governanceContract: undefined,
-  tornTokenContract: undefined,
-  stakingRewardsContract: undefined,
-  netName: "Ethereum",
-  netSymbol: "ETH",
-  netId: 1
-}
+  {
+    privateKey: undefined,
+    web3Instance: undefined,
+    relayerWeb3Instance: undefined,
+    useOnlyRpc: false,
+    shouldPromptConfirmation: true,
+    shouldSubmitTx: true,
+    torPort: undefined,
+    requestOptions: { timeout: 10000 },
+    multiCallAddress: undefined,
+    tornadoProxyAddress: undefined,
+    tornadoInstanceAddress: undefined,
+    instanceTokenAddress: undefined,
+    instanceDeployedBlockNumber: undefined,
+    signerAddress: undefined,
+    feeOracle: undefined,
+    tornadoInstanceContract: undefined,
+    tornadoProxyContract: undefined,
+    governanceContract: undefined,
+    tornTokenContract: undefined,
+    stakingRewardsContract: undefined,
+    netName: "Ethereum",
+    netSymbol: "ETH",
+    netId: 1
+  }
 
 /** Generate random number of specified byte length */
 const rbigint = (nbytes) => snarkjs.bigInt.leBuff2int(crypto.randomBytes(nbytes));
@@ -489,21 +531,21 @@ async function generateProof({ deposit, currency, amount, recipient, relayerAddr
 
   // Prepare circuit input
   const input =
-  {
-    // Public snark inputs
-    root: root,
-    nullifierHash: deposit.nullifierHash,
-    recipient: bigInt(recipient),
-    relayer: bigInt(relayerAddress),
-    fee: bigInt(fee),
-    refund: bigInt(refund),
+    {
+      // Public snark inputs
+      root: root,
+      nullifierHash: deposit.nullifierHash,
+      recipient: bigInt(recipient),
+      relayer: bigInt(relayerAddress),
+      fee: bigInt(fee),
+      refund: bigInt(refund),
 
-    // Private snark inputs
-    nullifier: deposit.nullifier,
-    secret: deposit.secret,
-    pathElements: pathElements,
-    pathIndices: pathIndices
-  };
+      // Private snark inputs
+      nullifier: deposit.nullifier,
+      secret: deposit.secret,
+      pathElements: pathElements,
+      pathIndices: pathIndices
+    };
 
   console.log('Generating SNARK proof');
   console.time('Proof time');
@@ -567,27 +609,27 @@ async function withdraw({ deposit, currency, amount, recipient, relayerURL, refu
 
     // check if the address of recepient matches with the account of provided private key from environment to prevent accidental use of deposit address for withdrawal transaction.
     assert
-      (
-        recipient.toLowerCase() == signerAddress.toLowerCase(),
-        'Withdrawal recepient mismatches with the account of provided private key from environment file'
-      );
+    (
+      recipient.toLowerCase() == signerAddress.toLowerCase(),
+      'Withdrawal recepient mismatches with the account of provided private key from environment file'
+    );
     const checkBalance = await web3Instance.getBalance(signerAddress);
     assert
-      (
-        checkBalance !== 0,
-        'You have 0 balance, make sure to fund account by withdrawing from tornado using relayer first'
-      );
+    (
+      checkBalance !== 0,
+      'You have 0 balance, make sure to fund account by withdrawing from tornado using relayer first'
+    );
 
     const { proof, args } = await generateProof({ deposit, currency, amount, recipient, refund });
 
     console.log('Submitting withdraw transaction');
     await generateTransaction
-      (
-        tornadoProxyAddress,
-        tornadoProxyContract.methods.withdraw(tornadoInstanceAddress, proof, ...args).encodeABI(),
-        toBN(args[5]),
-        'user_withdrawal'
-      );
+    (
+      tornadoProxyAddress,
+      tornadoProxyContract.methods.withdraw(tornadoInstanceAddress, proof, ...args).encodeABI(),
+      toBN(args[5]),
+      'user_withdrawal'
+    );
   }
   else {
     let relayerInfo;
@@ -949,8 +991,8 @@ function getCurrentNetworkName() {
 
 /**
  * Get native currency symbol for selected chain
- * @param {number | string} chainId 
- * @returns {string} 
+ * @param {number | string} chainId
+ * @returns {string}
  */
 function getCurrentNetworkSymbol(chainId) {
   switch (Number(chainId)) {
@@ -994,7 +1036,7 @@ async function waitForTxReceipt({ txHash, attempts = 60, delay = 1000 }) {
  * Select one of default RPCs that works correctly
  * @param {number | string} chainId
  * @param {EventType} eventType Possible type of events in Tornado: deposit, withdrawal or fetch relayers
- * @param {boolean} [isSubgraphAvailable=false] If subgraph for required user action is already available, we can lower requirements for RPC (for example, 
+ * @param {boolean} [isSubgraphAvailable=false] If subgraph for required user action is already available, we can lower requirements for RPC (for example,
  * if we can fetch all deposit events from subgraph, we shouldn't require archive node)
  * @returns {Promise<string>} Full RPC link
  */
@@ -1013,13 +1055,32 @@ async function selectDefaultRpc(chainId, eventType, isSubgraphAvailable = false)
 
         if (registeredRelayers.length > 0) {
           const relayerAggregatorContract = new localWeb3.Contract(relayerAggregatorAbi, relayerAggregatorAddress);
-          const relayerNameHashes = registeredRelayers.map(r => r.ensHash);
-          // Here it checks RPC returndata size limit: when getRelayer function aggregates onchain data for all relayers, returndata size will be big
-          await relayerAggregatorContract.methods.relayersData(relayerNameHashes, relayerSubdomains).call();
+          const multicall3Contract = new localWeb3.Contract(MULTICALL3_ABI, MULTICALL3_ADDRESS);
+
+          const testHashes = registeredRelayers.slice(0, 3).map(r => r.ensHash);
+          const calls = testHashes.map((hash) => ({
+            target: relayerAggregatorAddress,
+            allowFailure: true,
+            callData: relayerAggregatorContract.methods.relayersData([hash], relayerSubdomains).encodeABI()
+          }));
+
+          try {
+            const results = await multicall3Contract.methods.aggregate3(calls).call();
+            const hasValidResult = Array.isArray(results) && results.some(
+              (entry) => entry.success && entry.returnData && entry.returnData !== '0x'
+            );
+            if (!hasValidResult) {
+              throw new Error("All aggregate3 relayersData subcalls failed or reverted");
+            }
+          } catch (e) {
+            throw new Error(`RPC cannot handle relayersData call: ${e.message || e}`);
+          }
         }
 
         const lastBlock = await localWeb3.getBlockNumber();
-        const lastCachedBlock = registeredRelayers.length > 0 ? registeredRelayers[registeredRelayers.length - 1].blockNumber : relayerRegistryDeployedBlockNumber;
+        const lastCachedBlock = registeredRelayers.length > 0
+          ? registeredRelayers[registeredRelayers.length - 1].blockNumber
+          : relayerRegistryDeployedBlockNumber;
         const fromBlock = isSubgraphAvailable ? lastBlock - 1000 : lastCachedBlock;
         const toBlock = isSubgraphAvailable ? lastBlock : lastCachedBlock + 1000;
         await relayerRegistryContract.getPastEvents("RelayerRegistered", { fromBlock, toBlock });
@@ -1085,7 +1146,7 @@ async function selectDefaultGraph(chainId, eventType) {
 
 /**
  * Get available relayers data for selected chain
- * @param {string | number} chainId 
+ * @param {string | number} chainId
  * @returns {Promise<Array<Object>>} List of available relayers
  */
 async function getRelayers(chainId) {
@@ -1093,16 +1154,25 @@ async function getRelayers(chainId) {
 
   const MIN_STAKE_LISTED_BALANCE = '0X1B1AE4D6E2EF500000'; // 500 TORN
   const aggregator = new globals.relayerWeb3Instance.Contract(relayerAggregatorAbi, relayerAggregatorAddress);
+  const multicall3 = new globals.relayerWeb3Instance.Contract(MULTICALL3_ABI, MULTICALL3_ADDRESS);
   const ensSubdomainKey = config.deployments[`netId${chainId}`].ensSubdomainKey;
 
   function filterRelayers(acc, curr, ensSubdomainKey, relayer) {
     const subdomainIndex = relayerSubdomains.indexOf(ensSubdomainKey);
-    const mainnetSubdomain = curr.records[0];
-    const hostname = curr.records[subdomainIndex];
-    const isHostWithProtocol = hostname.includes('http');
+    const records = Array.isArray(curr?.records) ? curr.records : [];
 
-    const isOwner = relayer.address.toLowerCase() === curr.owner.toLowerCase();
-    const hasMinBalance = new BigNumber(curr.balance).gte(MIN_STAKE_LISTED_BALANCE);
+    // Ensure index is within bounds to prevent undefined access
+    if (subdomainIndex < 0 || subdomainIndex >= 20) return acc;
+
+    const mainnetSubdomain = records[0] || '';
+    const hostname = records[subdomainIndex] || '';
+    const isHostWithProtocol = typeof hostname === 'string' && hostname.includes('http');
+
+    const isOwner =
+      Boolean(relayer?.address) &&
+      Boolean(curr?.owner) &&
+      relayer.address.toLowerCase() === curr.owner.toLowerCase();
+    const hasMinBalance = curr?.balance ? new BigNumber(curr.balance).gte(MIN_STAKE_LISTED_BALANCE) : false;
 
     if (
       hostname &&
@@ -1118,44 +1188,191 @@ async function getRelayers(chainId) {
         stakeBalance: curr.balance,
         relayerAddress: relayer.address.toLowerCase()
       });
+    } else {
+      console.warn(`Relayer ${relayer.ensName} invalid:`, {
+        isOwner,
+        hasTXT: Boolean(hostname),
+        hasMinBalance,
+        isRegistered: Boolean(curr?.isRegistered),
+        isHostWithoutProtocol: !isHostWithProtocol,
+        isMainnetSubdomain: Boolean(mainnetSubdomain)
+      });
     }
     return acc;
   }
 
   async function getValidRelayers(relayers, ensSubdomainKey) {
     const relayerNameHashes = relayers.map((r) => r.ensHash);
-    const relayersData = await aggregator.methods.relayersData(relayerNameHashes, relayerSubdomains).call();
-    const validRelayers = relayersData.reduce(
-      (acc, curr, index) => filterRelayers(acc, curr, ensSubdomainKey, relayers[index]),
-      []
-    );
+
+    // Deduplicate and record original indexes
+    const uniqueMap = new Map(); // hash -> [original indexes]
+    relayerNameHashes.forEach((hash, index) => {
+      if (!uniqueMap.has(hash)) uniqueMap.set(hash, []);
+      uniqueMap.get(hash).push(index);
+    });
+    const uniqueHashes = Array.from(uniqueMap.keys());
+
+    const allRelayersData = new Array(relayerNameHashes.length).fill(null);
+
+    // [Core Speedup]: Use Multicall3 to batch request all relayers data in one go
+    const calls = uniqueHashes.map((hash) => ({
+      target: relayerAggregatorAddress,
+      allowFailure: true,
+      callData: aggregator.methods.relayersData([hash], relayerSubdomains).encodeABI()
+    }));
+
+    const CHUNK_SIZE = 100;
+    for (let i = 0; i < calls.length; i += CHUNK_SIZE) {
+      const chunkCalls = calls.slice(i, i + CHUNK_SIZE);
+
+      try {
+        const multicallResults = await multicall3.methods.aggregate3(chunkCalls).call({ gas: 30000000 });
+
+        multicallResults.forEach((entry, idx) => {
+          const hash = uniqueHashes[i + idx];
+          const originalIndexes = uniqueMap.get(hash) || [];
+
+          if (entry.success && entry.returnData && entry.returnData !== '0x') {
+            try {
+              // [Critical Fix]: Use decodeParameters with complete ABI outputs to prevent field names from being lost
+              const decodedResult = globals.relayerWeb3Instance.abi.decodeParameters(
+                RELAYERS_DATA_ABI.outputs,
+                entry.returnData
+              );
+
+              if (decodedResult && decodedResult[0] && decodedResult[0].length > 0) {
+                originalIndexes.forEach(origIdx => {
+                  allRelayersData[origIdx] = decodedResult[0][0];
+                });
+              }
+            } catch (err) {
+              console.warn(`Decode failed for hash ${hash}:`, err.message);
+            }
+          } else {
+            console.warn(`Relayer call failed (allowFailure): ${hash}`);
+          }
+        });
+      } catch (err) {
+        console.error('Multicall3 chunk failed:', err.message);
+      }
+    }
+
+    let successCount = 0;
+    let nullCount = 0;
+    let filteredOutCount = 0;
+
+    const validRelayers = allRelayersData.reduce((acc, curr, index) => {
+      if (curr === null) {
+        nullCount++;
+        return acc;
+      }
+      successCount++;
+
+      const before = acc.length;
+      const result = filterRelayers(acc, curr, ensSubdomainKey, relayers[index]);
+      if (result.length === before) {
+        filteredOutCount++;
+      }
+      return result;
+    }, []);
+
+    console.log('===== Relayer Validation Stats =====');
+    console.log('Total relayers fetched:', relayers.length);
+    console.log('Unique hashes:', uniqueHashes.length);
+    console.log('Successful on-chain calls:', successCount);
+    console.log('Failed (null) calls:', nullCount);
+    console.log('Filtered out by rules:', filteredOutCount);
+    console.log('Final valid relayers:', validRelayers.length);
+    console.log('====================================');
+
     return validRelayers;
   }
 
   async function getAvailableRelayersData(relayers) {
-    let statuses = [];
-    for (const relayer of relayers) {
+    const results = [];
+    const CONCURRENCY = 6;
+    const TIMEOUT_MS = 5000;
+
+    async function checkOne(relayer) {
+      console.log(`  → checking ${relayer.hostname} ...`);
+      let timer;
+      const hardTimeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`HARD_TIMEOUT_${TIMEOUT_MS}ms`)), TIMEOUT_MS);
+        if (timer.unref) timer.unref();
+      });
+
       try {
-        const res = await axios.get(`https://${relayer.hostname}/status`, globals.requestOptions);
-        const statusData = res.data;
-        if (statusData.rewardAccount && statusData.health.status == 'true') {
-          statuses.push({
-            ...relayer,
-            ...statusData
+        const res = await Promise.race([
+          axios.get(`https://${relayer.hostname}/status`, {
+            timeout: TIMEOUT_MS,
+            httpsAgent: globals.requestOptions.httpsAgent,
+            httpAgent:  globals.requestOptions.httpAgent,
+            headers:    globals.requestOptions.headers,
+          }),
+          hardTimeout,
+        ]);
+
+        const statusData = res.data || {};
+        const isHealthy =
+          statusData.health &&
+          (statusData.health.status === true ||
+            statusData.health.status === 'true' ||
+            statusData.health.status === 'ok');
+
+        // Critical: rewardAccount must match the on-chain relayerAddress
+        const rewardAccount = (statusData.rewardAccount || '').toLowerCase();
+        const registeredAddress = (relayer.relayerAddress || '').toLowerCase();
+        const addressMatch =
+          rewardAccount &&
+          registeredAddress &&
+          rewardAccount === registeredAddress;
+
+        if (statusData.rewardAccount && isHealthy && addressMatch) {
+          console.log(`✓ Available: ${relayer.hostname}`);
+          return { ...relayer, ...statusData };
+        }
+
+        if (!addressMatch && statusData.rewardAccount) {
+          console.log(`✗ Address mismatch: ${relayer.hostname}`, {
+            rewardAccount: statusData.rewardAccount,
+            relayerAddress: relayer.relayerAddress,
+            ensName:relayer.ensName
+          });
+        } else {
+          console.log(`✗ Unhealthy: ${relayer.hostname}`, {
+            rewardAccount: !!statusData.rewardAccount,
+            health: statusData.health,
+            addressMatch,
           });
         }
+        return null;
       } catch (e) {
-        // console.error(`Failed to fetch status for ${relayer.hostname}:`);
+        console.log(`✗ Failed: ${relayer.hostname} → ${e.code || e.name || e.message}`);
+        return null;
+      } finally {
+        clearTimeout(timer);
       }
     }
 
-    return statuses;
+    for (let i = 0; i < relayers.length; i += CONCURRENCY) {
+      const chunk = relayers.slice(i, i + CONCURRENCY);
+      console.log(`\nChecking relayers ${i + 1}-${i + chunk.length}/${relayers.length}...`);
+      const batch = await Promise.all(chunk.map(checkOne));
+      results.push(...batch.filter(Boolean));
+    }
+    return results;
   }
 
+  // Fetch and cache registration events
   const registeredRelayers = await fetchEvents({ type: "relayer" });
-  // Some relayers can be unregistered and then registrered again
+
+  // Filter out duplicate entries caused by re-registration
   const deduplicatedRelayers = registeredRelayers.filter((relayer, index, relayers) => index === relayers.findIndex(r => relayer.ensName === r.ensName));
+
+  // Use Multicall3 for ultra-fast on-chain validation
   const validRelayers = await getValidRelayers(deduplicatedRelayers, ensSubdomainKey);
+
+  // HTTP status check to ensure nodes are actually online
   const availableRelayersData = await getAvailableRelayersData(validRelayers);
 
   console.log(`Found ${availableRelayersData.length} available relayers`)
@@ -1219,7 +1436,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
  * @param {Object} data Post request data
  * @param {RequestOptions} requestOptions Post request connection options (timeout, proxy)
  * @param {number} retryAttempts Retry attempts count, it limits the maximum number of requests
- * @param {number} waitingTimeIncrease In milliseconds. The waiting time is increased before each new attempt, (this value) * (current retry attempt number) 
+ * @param {number} waitingTimeIncrease In milliseconds. The waiting time is increased before each new attempt, (this value) * (current retry attempt number)
  * @returns {Promise<any>} Axios reonse
  */
 async function retryPostRequest(url, data, requestOptions, retryAttempts, waitingTimeIncrease = 2000) {
@@ -1268,7 +1485,7 @@ function loadCachedEvents({ type, currency, amount }) {
 
 /**
  * Update cache for events of selected type (currency and amount also, if applicable) to actual blockchain state
- * @param {Object} args 
+ * @param {Object} args
  * @param {EventType} args.type Events type
  * @param {string} [args.currency] Currency to select Tornado pool instance from which it should fetch events (for deposits and withdrawals)
  * @param {number} [args.amount] Amount to select Tornado pool instance from which it should fetch events (for deposits and withdrawals)
@@ -1598,7 +1815,7 @@ async function undelegate() {
 
 /**
  * Loads actual data from contract and prints information about Tornado Cash staking for specified address: stake amount, unclaimed staking rewards and voting power delegation
- * @param {string} address 
+ * @param {string} address
  */
 async function printStakeInfo(address) {
   if (!web3Utils.isAddress(address)) throw new Error("Cannot check stake info: invalid address provided");
